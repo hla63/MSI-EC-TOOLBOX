@@ -189,6 +189,7 @@ sudo MSIECToolboxDump --json           # structured output
 
 All these registers are accessed via ACPI port I/O: command `0x66`, data `0x62`.
 Sources: [msi-ec](https://github.com/BeardOverflow/msi-ec) (`CONF_G1_5`) and EC dumps of this laptop.
+[GhostDeck](https://github.com/wygodad/ghostdeck) (Windows) lists this model (`1551EMS1`) as experimental, with a model entry generated from msi-ec: same charge limit, backlight, Fn/Win swap and webcam registers. Its Extreme profile writes `0xF2 = 0xC4`, its generic value; msi-ec and this project use `0xC0` (Turbo) for `CONF_G1_5`. On Windows it also reads the EC through MSI's `MSI_ACPI` WMI interface, without a kernel driver.
 
 ### Modes and Performance
 
