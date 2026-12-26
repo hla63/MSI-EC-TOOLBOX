@@ -377,3 +377,11 @@ Login
 | `-msiec.beta` | Forces loading on unsupported macOS versions |
 | `-smcmsifan.off` | Disables SMCMSIFan |
 | `-smcmsifan.dbg` | Enables SMCMSIFan verbose logs (DEBUG build) |
+
+---
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE.md): you may use, fork, modify and redistribute this project for any **noncommercial** purpose. Copies and forks must include the license (or its URL) and the `Required Notice:` line at the top of `LICENSE.md`. Commercial use requires permission from the author. The software comes without any warranty.
+
+This license covers only the code in this repository. Lilu, VirtualSMC, MacKernelSDK and the other dependencies keep their own licenses. If you redistribute compiled kexts, also include the Lilu and VirtualSMC license notices (BSD 3-Clause), because their code is built into them.
