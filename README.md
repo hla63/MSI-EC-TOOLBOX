@@ -382,6 +382,12 @@ Login
 
 ## License
 
-[PolyForm Noncommercial 1.0.0](LICENSE.md): you may use, fork, modify and redistribute this project for any **noncommercial** purpose. Copies and forks must include the license (or its URL) and the `Required Notice:` line at the top of `LICENSE.md`. Commercial use requires permission from the author. The software comes without any warranty.
+Copyright (C) 2026 hla63
 
-This license covers only the code in this repository. Lilu, VirtualSMC, MacKernelSDK and the other dependencies keep their own licenses. If you redistribute compiled kexts, also include the Lilu and VirtualSMC license notices (BSD 3-Clause), because their code is built into them.
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See [LICENSE](LICENSE) for the full text.
+
+In short: you may use, fork, modify and redistribute this project, but if you distribute a modified version you must publish its source code under the same license.
+
+**Additional permission under GNU GPL version 3 section 7:** you may link or combine this program with Lilu, VirtualSMC, MacKernelSDK and Apple's system libraries and SDKs (or modified versions of them), and convey the resulting work. The source code of those components is covered by their own licenses, not by this one.
+
+If you redistribute compiled kexts, also include the Lilu and VirtualSMC license notices (BSD 3-Clause), because their code is built into them.
