@@ -30,7 +30,8 @@ final class FanCurvePanel: NSObject {
     private var saveBtn:     NSButton!
     private var deleteBtn:   NSButton!
     // Applies the curve, then calls the completion on main with the result.
-    typealias ApplyHandler = (MSIFanCurve, @escaping (Bool) -> Void) -> Void
+    // Completion: nil on success, otherwise the reason shown to the user.
+    typealias ApplyHandler = (MSIFanCurve, @escaping (String?) -> Void) -> Void
 
     private var onApply:   ApplyHandler?
     private var curve:     MSIFanCurve
@@ -201,7 +202,7 @@ final class FanCurvePanel: NSObject {
     @objc private func tapLoadProfile() {
         let name = profilePopup.titleOfSelectedItem ?? ""
         guard let profile = FanProfileManager.shared.profile(named: name) else { return }
-        configure(curve: profile.toCurve(), onApply: onApply ?? { _, done in done(false) })
+        configure(curve: profile.toCurve(), onApply: onApply ?? { _, done in done("Éditeur non initialisé.") })
     }
 
     @objc private func tapSaveProfile() {
@@ -280,17 +281,16 @@ final class FanCurvePanel: NSObject {
         }
         guard let onApply = onApply else { return }
         applyBtn.isEnabled = false
-        onApply(curve) { [weak self] ok in
+        onApply(curve) { [weak self] failure in
             guard let self = self else { return }
             self.applyBtn.isEnabled = true
-            if ok {
-                self.panel.orderOut(nil)
-            } else {
+            if let failure = failure {
                 let alert = NSAlert()
                 alert.messageText = "Courbe non appliquée"
-                alert.informativeText = "Le kext a refusé la courbe ou n'est pas chargé. "
-                                      + "Le mode de ventilation n'a pas été modifié."
+                alert.informativeText = failure
                 alert.runModal()
+            } else {
+                self.panel.orderOut(nil)
             }
         }
     }
@@ -310,6 +310,6 @@ final class FanCurvePanel: NSObject {
     }
 
     @objc private func tapReset() {
-        configure(curve: MSIFanCurve(), onApply: onApply ?? { _, done in done(false) })
+        configure(curve: MSIFanCurve(), onApply: onApply ?? { _, done in done("Éditeur non initialisé.") })
     }
 }

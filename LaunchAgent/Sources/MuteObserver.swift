@@ -449,11 +449,35 @@ final class MuteObserver: NSObject, NSApplicationDelegate {
     // ── Fan mode, shift mode, cooler boost ───────────────────────────────────
 
     private func setFanMode(_ mode: FanMode) {
-        client.run({ $0.setFanMode(mode) }) { ok in
-            if ok { NSLog("[MSIECToolboxAgent] setFanMode → %@", mode.label) }
+        client.run({ c -> String? in
+            c.setFanMode(mode) ? nil : c.writeFailureReason
+        }) { [weak self] failure in
+            if let failure = failure {
+                self?.showWriteFailure("Mode de ventilation non appliqué", failure)
+            } else {
+                NSLog("[MSIECToolboxAgent] setFanMode → %@", mode.label)
+            }
             // pollEC() confirmera le mode dans 500ms via getSystemState
         }
     }
+
+    // Menu actions only (never from a key press). Deferred to the run loop
+    // instead of running inside the main-queue completion: a modal alert there
+    // would hold back every other EC result until it is closed.
+    private func showWriteFailure(_ title: String, _ reason: String) {
+        NSLog("[MSIECToolboxAgent] %@ — %@", title, reason)
+        guard !writeFailureShown else { return }
+        writeFailureShown = true
+        RunLoop.main.perform { [weak self] in
+            NSApp.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = title
+            alert.informativeText = reason
+            alert.runModal()
+            self?.writeFailureShown = false
+        }
+    }
+    private var writeFailureShown = false
 
     private func setKbBacklight(_ level: UInt8) {
         client.run({ $0.setKbBacklight(level: level) }) { [weak self] ok in
@@ -503,12 +527,14 @@ final class MuteObserver: NSObject, NSApplicationDelegate {
     private func toggleBatteryLimit() {
         let current = menuBar.currentBatteryLimit
         let next: UInt8 = (current <= 80) ? 100 : 80
-        client.run({ $0.setBatteryCharge(percent: next) }) { [weak self] ok in
-            if ok {
+        client.run({ c -> String? in
+            c.setBatteryCharge(percent: next) ? nil : c.writeFailureReason
+        }) { [weak self] failure in
+            if let failure = failure {
+                self?.showWriteFailure("Limite de charge non appliquée", failure)
+            } else {
                 NSLog("[MSIECToolboxAgent] setBatteryCharge → %d%%", next)
                 self?.menuBar.updateBatteryLimitItem(percent: next)
-            } else {
-                NSLog("[MSIECToolboxAgent] setBatteryCharge — kext non connecté")
             }
         }
     }
@@ -519,20 +545,22 @@ final class MuteObserver: NSObject, NSApplicationDelegate {
         client.run({ $0.getFanCurve() }) { [weak self] curve in
             guard self != nil else { return }
             FanCurvePanel.show(current: curve ?? MSIFanCurve()) { [weak self] newCurve, done in
-                guard let self = self else { done(false); return }
+                guard let self = self else { done("Agent en cours d'arrêt."); return }
                 // The curve is only used in Advanced mode: write it first,
                 // then switch, so the EC never runs Advanced on a stale curve.
-                self.client.run({ c -> Bool in
-                    guard c.setFanCurve(newCurve) else { return false }
+                self.client.run({ c -> String? in
+                    guard c.setFanCurve(newCurve) else { return c.writeFailureReason }
                     return c.setFanMode(.advanced)
-                }) { [weak self] ok in
-                    NSLog(ok ? "[MSIECToolboxAgent] setFanCurve applied (mode Avancé)"
-                             : "[MSIECToolboxAgent] setFanCurve failed — refusée par le kext ou kext non connecté")
-                    if ok {
+                        ? nil : "Courbe écrite, mais pas le mode Avancé. " + c.writeFailureReason
+                }) { [weak self] failure in
+                    if let failure = failure {
+                        NSLog("[MSIECToolboxAgent] setFanCurve failed — %@", failure)
+                    } else {
+                        NSLog("[MSIECToolboxAgent] setFanCurve applied (mode Avancé)")
                         self?.menuBar.currentFanMode = .advanced
                         self?.menuBar.updateFanModeItems(mode: .advanced)
                     }
-                    done(ok)
+                    done(failure)
                 }
             }
         }
@@ -540,8 +568,13 @@ final class MuteObserver: NSObject, NSApplicationDelegate {
 
     private func toggleCoolerBoost() {
         let newState = !(menuBar.currentCoolerBoostOn)
-        client.run({ $0.setCoolerBoost(newState) }) { [weak self] ok in
-            guard ok else { return }
+        client.run({ c -> String? in
+            c.setCoolerBoost(newState) ? nil : c.writeFailureReason
+        }) { [weak self] failure in
+            if let failure = failure {
+                self?.showWriteFailure("Cooler Boost non modifié", failure)
+                return
+            }
             NSLog("[MSIECToolboxAgent] coolerBoost → %@", newState ? "ON" : "OFF")
             self?.menuBar.updateCoolerBoostItem(on: newState)
         }

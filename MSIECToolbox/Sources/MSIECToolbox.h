@@ -76,6 +76,10 @@ public:
     // Entry point for SMCMSIFan (via MSIECToolboxDriver::callPlatformFunction).
     static IOReturn readRegisters(const uint8_t *offsets, uint8_t *outValues, uint32_t count);
 
+    // Reads the EC firmware name (0xA0) into `out` (NUL-terminated,
+    // unprintable bytes shown as '?') and tells whether EC writes are allowed.
+    static IOReturn readFirmware(char (&out)[kMSI_EC_FIRMWARE_LEN + 1], bool &outSupported);
+
     // EC ACPI device (PNP0C09), set by MSIECToolboxDriver::start().
     // Used to take the ACPI global lock around raw port I/O.
     static void setECDevice(IOACPIPlatformDevice *device);
@@ -107,7 +111,23 @@ private:
 
     // Raw RD_EC / WR_EC sequences — caller must hold a BusGuard.
     static IOReturn ecReadLocked (uint8_t offset, uint8_t &outValue);
+    // ecWriteLocked refuses with kIOReturnUnsupported on another EC firmware.
     static IOReturn ecWriteLocked(uint8_t offset, uint8_t value);
+
+    // Reads `offset` back and compares the `mask` bits with `value`:
+    // kIOReturnIOError if the EC did not keep the value.
+    static IOReturn ecVerifyLocked(uint8_t offset, uint8_t value, uint8_t mask = 0xFF);
+
+    // Write + read back in one bus transaction.
+    static IOReturn ecWriteVerified(uint32_t offset, uint8_t value);
+
+    // Success if the EC firmware is the supported family. Caller must hold a
+    // BusGuard. Only a match is cached: a corrupted read is retried by the
+    // next write instead of blocking writes until reboot.
+    static IOReturn checkFirmwareLocked();
+    static _Atomic(bool) firmwareSupported;
+    static _Atomic(bool) firmwareRefusalLogged;
+
     static bool ecWaitIBF();
     static bool ecWaitOBF();
 
