@@ -23,6 +23,19 @@ bool MSIECToolboxDriver::start(IOService *provider) {
     // ACPI global lock is what BusGuard takes around raw port I/O.
     MSIECCore::setECDevice(OSDynamicCast(IOACPIPlatformDevice, provider));
 
+    // Identify the EC firmware before the first write. Published as the
+    // "ECFirmware" property (ioreg -l | grep ECFirmware).
+    char firmware[kMSI_EC_FIRMWARE_LEN + 1];
+    char fwState[80];
+    bool fwSupported = false;
+    IOReturn fwRet = MSIECCore::readFirmware(firmware, fwSupported);
+    if (fwRet != kIOReturnSuccess)
+        snprintf(fwState, sizeof(fwState), "not readable at boot (0x%08X)", fwRet);
+    else
+        snprintf(fwState, sizeof(fwState), "%s (%s)", firmware,
+                 fwSupported ? "supported" : "unsupported, EC writes refused");
+    setProperty("ECFirmware", fwState);
+
     // MSI Creator Center's Fn/Win swap survives a reboot and turns the Win
     // key into Fn on macOS (losing Command on the author's setup, where Win
     // is mapped to Command). Clear it for macOS and give it back to
@@ -32,8 +45,12 @@ bool MSIECToolboxDriver::start(IOService *provider) {
     // (ioreg -l | grep FnWinSwap): early boot kernel log lines are often lost.
     const char *swapState;
     bool wasSwapped = false;
-    IOReturn swapRet = MSIECCore::setFnWinSwap(false, &wasSwapped);
-    if (swapRet != kIOReturnSuccess) {
+    // On another firmware 0xBF bit 4 may mean something else: do not even interpret it.
+    IOReturn swapRet = (fwRet == kIOReturnSuccess && !fwSupported)
+        ? kIOReturnUnsupported : MSIECCore::setFnWinSwap(false, &wasSwapped);
+    if (swapRet == kIOReturnUnsupported) {
+        swapState = "ignored, unsupported EC firmware";
+    } else if (swapRet != kIOReturnSuccess) {
         MSIEC_ERR("Fn/Win swap: EC 0xBF not accessible (0x%08X)", swapRet);
         swapState = "EC 0xBF not accessible";
     } else if (!wasSwapped) {

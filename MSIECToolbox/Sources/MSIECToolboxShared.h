@@ -88,6 +88,17 @@ static constexpr uint32_t kMSI_EC_FAN_GPU_TEMP_BASE = 0x82;
 static constexpr uint32_t kMSI_EC_FAN_GPU_SPD_BASE  = 0x8A;
 
 // ---------------------------------------------------------------------------
+// EC firmware identity (ASCII at 0xA0, e.g. "1551EMS1.107")
+//
+// Register addresses change from one MSI model to another: the kext refuses
+// every EC write unless the firmware belongs to this family. Reads stay
+// allowed, so the dump tool works on any model.
+// ---------------------------------------------------------------------------
+static constexpr uint32_t kMSI_EC_FIRMWARE_ADDR     = 0xA0;
+static constexpr uint32_t kMSI_EC_FIRMWARE_LEN      = 12;
+static constexpr char     kMSI_EC_FIRMWARE_FAMILY[] = "1551EMS1.";  // CONF_G1_5
+
+// ---------------------------------------------------------------------------
 // Battery charge stop threshold (EC 0xEF)
 //
 // Same encoding as the Linux msi-ec driver for CONF_G1_5 (1551EMS1):

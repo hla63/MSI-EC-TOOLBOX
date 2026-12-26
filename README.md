@@ -191,6 +191,16 @@ All these registers are accessed via ACPI port I/O: command `0x66`, data `0x62`.
 Sources: [msi-ec](https://github.com/BeardOverflow/msi-ec) (`CONF_G1_5`) and EC dumps of this laptop.
 [GhostDeck](https://github.com/wygodad/ghostdeck) (Windows) lists this model (`1551EMS1`) as experimental, with a model entry generated from msi-ec: same charge limit, backlight, Fn/Win swap and webcam registers. Its Extreme profile writes `0xF2 = 0xC4`, its generic value; msi-ec and this project use `0xC0` (Turbo) for `CONF_G1_5`. On Windows it also reads the EC through MSI's `MSI_ACPI` WMI interface, without a kernel driver.
 
+### Firmware check and read-back
+
+EC addresses differ between MSI models, so MSIECToolbox reads the firmware name at `0xA0` and refuses every EC write unless it starts with `1551EMS1.`. Reads, and therefore the dump tool, still work on other models. Check what the kext found with:
+
+```bash
+ioreg -l | grep ECFirmware    # e.g. "ECFirmware" = "1551EMS1.107 (supported)"
+```
+
+The fan mode, shift mode, charge limit, Cooler Boost and fan curve are read back after each write. If the EC did not keep the value, the call fails and the menu bar app shows why.
+
 ### Modes and Performance
 
 | Register | Values | Description |

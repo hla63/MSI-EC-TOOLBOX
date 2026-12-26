@@ -30,6 +30,12 @@ enum MSIECToolboxSelector: UInt32 {
     case setTouchpad      = 16  // MSITouchpadState in/out — relayed to VoodooI2C/VoodooPS2
 }
 
+// IOReturn codes the kext uses to explain a refused EC write.
+enum ECWriteStatus {
+    static let unsupportedFirmware = kern_return_t(bitPattern: 0xE00002C7)  // kIOReturnUnsupported
+    static let notKept             = kern_return_t(bitPattern: 0xE00002CA)  // kIOReturnIOError
+}
+
 enum FanMode: UInt8 {
     case auto_    = 0
     case silent   = 1

@@ -42,6 +42,24 @@ final class MSIECToolboxClient {
 
     var isConnected: Bool { connection != 0 }
 
+    // Result of the last write reported to the user. Only touched on `queue`:
+    // read writeFailureReason in the same `run` closure as the write.
+    private var lastWriteResult: kern_return_t = KERN_SUCCESS
+
+    /// Why the last write failed, in words for the user.
+    var writeFailureReason: String {
+        guard isConnected else { return "MSIECToolbox.kext n'est pas chargé." }
+        switch lastWriteResult {
+        case ECWriteStatus.unsupportedFirmware:
+            return "Le firmware EC de cette machine n'est pas un 1551EMS1 : "
+                 + "le kext refuse d'écrire dans l'EC."
+        case ECWriteStatus.notKept:
+            return "L'EC n'a pas conservé la valeur écrite (relecture différente)."
+        default:
+            return String(format: "Le kext a renvoyé l'erreur 0x%08X.", UInt32(bitPattern: lastWriteResult))
+        }
+    }
+
     func connect() -> Bool {
         guard !isConnected else { return true }
         let service = IOServiceGetMatchingService(
@@ -112,6 +130,7 @@ final class MSIECToolboxClient {
                 connection, MSIECToolboxSelector.setFanMode.rawValue,
                 ptr.baseAddress, MemoryLayout<MSIFanModeState>.size, nil, nil)
         }
+        lastWriteResult = kr
         if kr != KERN_SUCCESS { NSLog("[MSIECToolboxAgent] setFanMode \(mode.label) failed: 0x%08X", kr) }
         return kr == KERN_SUCCESS
     }
@@ -125,6 +144,7 @@ final class MSIECToolboxClient {
                 connection, MSIECToolboxSelector.setCoolerBoost.rawValue,
                 ptr.baseAddress, MemoryLayout<MSICoolerBoostState>.size, nil, nil)
         }
+        lastWriteResult = kr
         if kr != KERN_SUCCESS { NSLog("[MSIECToolboxAgent] setCoolerBoost failed: 0x%08X", kr) }
         return kr == KERN_SUCCESS
     }
@@ -161,6 +181,7 @@ final class MSIECToolboxClient {
             IOConnectCallStructMethod(connection, MSIECToolboxSelector.setBatteryCharge.rawValue,
                 ptr.baseAddress, MemoryLayout<MSIBatteryChargeState>.size, nil, nil)
         }
+        lastWriteResult = kr
         if kr != KERN_SUCCESS { NSLog("[MSIECToolboxAgent] setBatteryCharge %d%% failed: 0x%08X", percent, kr) }
         return kr == KERN_SUCCESS
     }
@@ -183,6 +204,7 @@ final class MSIECToolboxClient {
             IOConnectCallStructMethod(connection, MSIECToolboxSelector.setFanCurve.rawValue,
                 ptr.baseAddress, MemoryLayout<MSIFanCurve>.size, nil, nil)
         }
+        lastWriteResult = kr
         if kr != KERN_SUCCESS { NSLog("[MSIECToolboxAgent] setFanCurve failed: 0x%08X", kr) }
         return kr == KERN_SUCCESS
     }

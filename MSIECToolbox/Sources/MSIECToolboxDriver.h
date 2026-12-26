@@ -5,6 +5,7 @@
 //   - exposes the UserClient endpoint (IOUserClientClass key in Info.plist)
 //   - serves kMSIECReadRegistersFunction and kMSIECSetBatteryChargeFunction
 //     to SMCMSIFan, so both kexts go through the same EC bus lock
+//   - identifies the EC firmware at start ("ECFirmware" property)
 //   - clears the Fn/Win swap set by MSI Creator Center (EC 0xBF) while
 //     macOS runs, and restores it at shutdown/restart
 // EC access itself lives in MSIECCore (MSIECToolbox.cpp).

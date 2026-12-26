@@ -64,6 +64,8 @@ _Atomic(uint32_t)               MSIECCore::hookCallsLogged  = 0;
 _Atomic(bool)                   MSIECCore::hookInstalled    = false;
 _Atomic(IOACPIPlatformDevice *) MSIECCore::ecDevice         = nullptr;
 _Atomic(bool)                   MSIECCore::globalLockUsable = true;
+_Atomic(bool)                   MSIECCore::firmwareSupported     = false;
+_Atomic(bool)                   MSIECCore::firmwareRefusalLogged = false;
 
 // Upper bound on how long the ACPI global lock may be awaited. AML holds it
 // only for the duration of a field access, so a longer wait means firmware
@@ -172,6 +174,7 @@ void MSIECCore::patcherCallback(void *, KernelPatcher &patcher,
 // like the LED register (firmware base value, LED bit aside); anything else
 // passes through untouched, so a wrong assumption cannot corrupt other EC
 // writes. DEBUG builds log the first calls to confirm the semantics.
+// Nothing is rewritten until the EC firmware has been identified as supported.
 // ---------------------------------------------------------------------------
 
 IOReturn MSIECCore::hookedWriteECField(IOACPIPlatformDevice *device,
@@ -191,6 +194,7 @@ IOReturn MSIECCore::hookedWriteECField(IOACPIPlatformDevice *device,
 #endif
 
     if (value && size == 1 &&
+        atomic_load_explicit(&firmwareSupported, memory_order_acquire) &&
         (offset == kMSI_EC_OFFSET_SPEAKER || offset == kMSI_EC_OFFSET_MIC))
     {
         bool    isSpeaker = (offset == kMSI_EC_OFFSET_SPEAKER);
@@ -284,7 +288,11 @@ IOReturn MSIECCore::ecReadLocked(uint8_t offset, uint8_t &outValue) {
     return kIOReturnSuccess;
 }
 
+// The only place that sends WR_EC: the firmware check here covers every write.
 IOReturn MSIECCore::ecWriteLocked(uint8_t offset, uint8_t value) {
+    IOReturn fw = checkFirmwareLocked();
+    if (fw != kIOReturnSuccess) return fw;
+
     if (!ecWaitIBF()) return kIOReturnTimeout;
     asm volatile("outb %0, %1" :: "a"(kECOpWrite), "Nd"(kECCommandPort));
     if (!ecWaitIBF()) return kIOReturnTimeout;
@@ -292,6 +300,73 @@ IOReturn MSIECCore::ecWriteLocked(uint8_t offset, uint8_t value) {
     if (!ecWaitIBF()) return kIOReturnTimeout;
     asm volatile("outb %0, %1" :: "a"(value), "Nd"(kECDataPort));
     return kIOReturnSuccess;
+}
+
+// ---------------------------------------------------------------------------
+// EC firmware check and write verification
+// ---------------------------------------------------------------------------
+
+IOReturn MSIECCore::checkFirmwareLocked() {
+    if (atomic_load_explicit(&firmwareSupported, memory_order_acquire))
+        return kIOReturnSuccess;
+
+    for (uint32_t i = 0; i < arrsize(kMSI_EC_FIRMWARE_FAMILY) - 1; i++) {
+        uint8_t c = 0;
+        IOReturn r = ecReadLocked(static_cast<uint8_t>(kMSI_EC_FIRMWARE_ADDR + i), c);
+        if (r != kIOReturnSuccess) return r;
+        if (c != static_cast<uint8_t>(kMSI_EC_FIRMWARE_FAMILY[i])) {
+            if (!atomic_exchange_explicit(&firmwareRefusalLogged, true, memory_order_relaxed))
+                MSIEC_ERR("EC firmware is not %sxxx: EC writes refused", kMSI_EC_FIRMWARE_FAMILY);
+            return kIOReturnUnsupported;
+        }
+    }
+    atomic_store_explicit(&firmwareSupported, true, memory_order_release);
+    return kIOReturnSuccess;
+}
+
+IOReturn MSIECCore::readFirmware(char (&out)[kMSI_EC_FIRMWARE_LEN + 1], bool &outSupported) {
+    out[0] = '\0';
+    outSupported = false;
+
+    BusGuard bus;
+    if (bus.status() != kIOReturnSuccess) return bus.status();
+
+    for (uint32_t i = 0; i < kMSI_EC_FIRMWARE_LEN; i++) {
+        uint8_t c = 0;
+        IOReturn r = ecReadLocked(static_cast<uint8_t>(kMSI_EC_FIRMWARE_ADDR + i), c);
+        if (r != kIOReturnSuccess) { out[0] = '\0'; return r; }
+        out[i] = (c >= 0x20 && c <= 0x7E) ? static_cast<char>(c) : '?';
+    }
+    out[kMSI_EC_FIRMWARE_LEN] = '\0';
+
+    IOReturn r = checkFirmwareLocked();
+    if (r == kIOReturnUnsupported) return kIOReturnSuccess;  // read fine, not ours
+    outSupported = (r == kIOReturnSuccess);
+    return r;
+}
+
+// The EC may take a moment to act on a write: a mismatch is read again twice,
+// 2 ms apart, before it is reported. No rewrite and no rollback.
+IOReturn MSIECCore::ecVerifyLocked(uint8_t offset, uint8_t value, uint8_t mask) {
+    uint8_t back = 0;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) IOSleep(2);
+        IOReturn r = ecReadLocked(offset, back);
+        if (r != kIOReturnSuccess) return r;
+        if (((back ^ value) & mask) == 0) return kIOReturnSuccess;
+    }
+    MSIEC_ERR("EC[0x%02X]: wrote 0x%02X, read back 0x%02X (mask 0x%02X)",
+              offset, value, back, mask);
+    return kIOReturnIOError;
+}
+
+IOReturn MSIECCore::ecWriteVerified(uint32_t offset, uint8_t value) {
+    BusGuard bus;
+    if (bus.status() != kIOReturnSuccess) return bus.status();
+    IOReturn ret = ecWriteLocked(static_cast<uint8_t>(offset), value);
+    if (ret == kIOReturnSuccess) ret = ecVerifyLocked(static_cast<uint8_t>(offset), value);
+    MSIEC_LOG("ecWriteVerified: offset=0x%02X val=0x%02X ret=0x%08X", offset, value, ret);
+    return ret;
 }
 
 IOReturn MSIECCore::ecRead(uint32_t offset, uint8_t &outValue) {
@@ -423,7 +498,7 @@ IOReturn MSIECCore::setFanMode(MSIFanModeValue mode) {
         default: return kIOReturnBadArgument;
     }
     MSIEC_LOG("setFanMode: mode=%d -> EC[0xF4]=0x%02X", (int)mode, ecVal);
-    return ecWrite(kMSI_EC_FAN_MODE_ADDR, ecVal);
+    return ecWriteVerified(kMSI_EC_FAN_MODE_ADDR, ecVal);
 }
 
 // ---------------------------------------------------------------------------
@@ -442,7 +517,7 @@ IOReturn MSIECCore::setBatteryCharge(uint8_t percent) {
     uint8_t ecVal = (percent == 100) ? kMSI_EC_BATTERY_CHARGE_FULL
                                      : (uint8_t)(kMSI_EC_BATTERY_LIMIT_ENABLE | percent);
     MSIEC_LOG("setBatteryCharge: %d%% -> EC[0xEF]=0x%02X", (int)percent, ecVal);
-    return ecWrite(kMSI_EC_BATTERY_CHARGE_ADDR, ecVal);
+    return ecWriteVerified(kMSI_EC_BATTERY_CHARGE_ADDR, ecVal);
 }
 
 IOReturn MSIECCore::getBatteryCharge(uint8_t &outPercent) {
@@ -490,11 +565,17 @@ IOReturn MSIECCore::setFanCurve(const MSIFanCurve &curve) {
     IOReturn ret = kIOReturnSuccess;
     for (int i = 0; i < kMSI_EC_FAN_CURVE_POINTS && ret == kIOReturnSuccess; i++) {
         ret = ecWriteLocked(kMSI_EC_FAN_CPU_TEMP_BASE + i, curve.temps[i]);
-        if (ret != kIOReturnSuccess) MSIEC_ERR("setFanCurve: temp[%d] write timeout", i);
+        if (ret != kIOReturnSuccess) MSIEC_ERR("setFanCurve: temp[%d] write failed (0x%08X)", i, ret);
     }
     for (int i = 0; i < kMSI_EC_FAN_CURVE_POINTS && ret == kIOReturnSuccess; i++) {
         ret = ecWriteLocked(kMSI_EC_FAN_CPU_SPD_BASE + i, curve.speeds[i]);
-        if (ret != kIOReturnSuccess) MSIEC_ERR("setFanCurve: speed[%d] write timeout", i);
+        if (ret != kIOReturnSuccess) MSIEC_ERR("setFanCurve: speed[%d] write failed (0x%08X)", i, ret);
+    }
+    // Read the whole curve back once it is complete.
+    for (int i = 0; i < kMSI_EC_FAN_CURVE_POINTS && ret == kIOReturnSuccess; i++) {
+        ret = ecVerifyLocked(kMSI_EC_FAN_CPU_TEMP_BASE + i, curve.temps[i]);
+        if (ret == kIOReturnSuccess)
+            ret = ecVerifyLocked(kMSI_EC_FAN_CPU_SPD_BASE + i, curve.speeds[i]);
     }
 
     if (ret != kIOReturnSuccess) {
@@ -576,7 +657,10 @@ IOReturn MSIECCore::setCoolerBoost(bool enable) {
     MSIEC_LOG("setCoolerBoost: %s EC[0x98]: 0x%02X -> 0x%02X",
                enable ? "ON" : "OFF", current, newVal);
 
-    return ecWriteLocked(kMSI_EC_COOLER_BOOST_ADDR, newVal);
+    ret = ecWriteLocked(kMSI_EC_COOLER_BOOST_ADDR, newVal);
+    if (ret != kIOReturnSuccess) return ret;
+    // Bit 7 only: firmware may change the other bits by itself.
+    return ecVerifyLocked(kMSI_EC_COOLER_BOOST_ADDR, newVal, kMSI_EC_COOLER_BOOST_MASK);
 }
 
 // ---------------------------------------------------------------------------
@@ -619,7 +703,7 @@ IOReturn MSIECCore::setShiftMode(MSIShiftModeValue mode) {
         default: return kIOReturnBadArgument;
     }
     MSIEC_LOG("setShiftMode: mode=%d -> EC[0xF2]=0x%02X", (int)mode, ecVal);
-    return ecWrite(kMSI_EC_SHIFT_MODE_ADDR, ecVal);
+    return ecWriteVerified(kMSI_EC_SHIFT_MODE_ADDR, ecVal);
 }
 
 // ---------------------------------------------------------------------------
